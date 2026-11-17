@@ -244,6 +244,30 @@ tbody td{padding:13px 16px;vertical-align:middle;font-size:19px;color:var(--text
 .td-neg{color:var(--red);font-family:var(--mono);}
 .td-num{font-family:var(--mono);}
 
+/* ── TABLAS EN PANTALLAS CHICAS (laptops) ──
+   1) Letras y espacios más compactos para que quepan más columnas.
+   2) La barra de desplazamiento horizontal es gruesa y visible, y la tabla tiene una altura máxima
+      que cabe en la pantalla: así la barra nunca queda escondida debajo de una tabla larga.
+   3) Los encabezados se quedan fijos arriba al bajar por la tabla. */
+.table-wrap{overflow:auto;max-height:max(340px,calc(100vh - 230px));scrollbar-width:auto;scrollbar-color:rgba(129,140,248,.55) rgba(255,255,255,.05);}
+.table-wrap::-webkit-scrollbar{height:14px;width:14px;}
+.table-wrap::-webkit-scrollbar-track{background:rgba(255,255,255,.05);}
+.table-wrap::-webkit-scrollbar-thumb{background:rgba(129,140,248,.55);border-radius:7px;border:3px solid transparent;background-clip:padding-box;min-width:40px;}
+.table-wrap::-webkit-scrollbar-thumb:hover{background:rgba(129,140,248,.85);background-clip:padding-box;}
+.table-wrap thead th{position:sticky;top:0;z-index:2;background:linear-gradient(rgba(79,70,229,.08),rgba(79,70,229,.08)),var(--s1);}
+@media(max-width:1500px){
+  thead th{font-size:14px;padding:11px 12px;letter-spacing:.1em;}
+  tbody td{font-size:17px;padding:11px 12px;}
+  .td-mono{font-size:17px;}
+  .badge{font-size:13px;padding:3px 8px;letter-spacing:.07em;}
+}
+@media(max-width:1250px){
+  thead th{font-size:12.5px;padding:9px 8px;letter-spacing:.06em;}
+  tbody td{font-size:15px;padding:9px 8px;}
+  .td-mono{font-size:15px;}
+  .badge{font-size:12px;padding:2px 6px;letter-spacing:.05em;}
+}
+
 /* ── BADGES ── */
 .badge{
   display:inline-flex;align-items:center;padding:3px 10px;
