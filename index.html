@@ -7761,7 +7761,7 @@ function htmlCuerpoEstadoCuenta(d){
   const filasHtml=d.filas.length?d.filas.map(f=>{
     return `<tr>
       <td class="b">${esc(f.invoice)}</td>
-      <td class="dsc">${esc(String(f.desc||'').replace(/\s+/g,' ').trim().slice(0,60))||'—'}</td>
+      <td class="dsc">${esc(_descCorta(f.desc,56))||'—'}</td>
       <td>${fmtDate(f.issued)}</td>
       <td class="${f.vencida?'late':''}">${fmtDate(f.due)}</td>
       <td class="${f.vencida?'late':''}">${_ecDiasTxt(f.diasEmision)}</td>
@@ -7812,6 +7812,7 @@ const _EC_CSS=`
   table.fac th.r,table.fac td.r{text-align:right;} .b{font-weight:700;}
   .dsc{color:#444;font-size:12px;line-height:1.35;}
   table.fac{table-layout:fixed;width:100%;}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   table.fac th:nth-child(1){width:112px;} table.fac th:nth-child(3){width:78px;} table.fac th:nth-child(4){width:78px;} table.fac th:nth-child(5){width:84px;} table.fac th:nth-child(6){width:118px;}
   .late{color:#c31949;font-weight:700;} .sub{font-size:10px;color:#777;margin-top:3px;font-weight:400;} .empty{text-align:center;color:#777;padding:22px !important;}
   .totales{width:52%;margin-left:auto;margin-bottom:22px;}
@@ -7895,6 +7896,39 @@ function _abrirCorreoEstadoCuenta(nombre,prov){
 }
 function correoEstadoCuentaGmail(nombre){ _abrirCorreoEstadoCuenta(nombre,'gmail'); }
 function correoEstadoCuentaYahoo(nombre){ _abrirCorreoEstadoCuenta(nombre,'yahoo'); }
+
+
+// Resume una descripción larga: corta donde tiene sentido (coma, /, guion o fin de palabra) y quita restos sueltos
+function _descCorta(txt,max){
+  max=max||56;
+  let t=String(txt||'').replace(/\s+/g,' ').trim();
+  if(!t) return '';
+  const letras=t.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g,'');
+  const mayus=letras.replace(/[^A-ZÁÉÍÓÚÜÑ]/g,'').length;
+  if(letras.length>6 && mayus/letras.length>0.7){
+    t=t.split(' ').map(w=>/\d/.test(w)?w.replace(/(\d["”']?)X/g,'$1x'):w.toLowerCase()).join(' ');
+    t=t.charAt(0).toUpperCase()+t.slice(1);
+  }
+  const limpiar=x=>{
+    const CON=new Set(['de','del','la','el','los','las','en','con','para','y','e','a','al','por','un','una','x','/','-','–','—','"',"'",'”','“','pro','par']);
+    let w=x.replace(/[\s,;:.\-–—\/]+$/,'').split(' ');
+    while(w.length>1){
+      const u=w[w.length-1].toLowerCase().replace(/[.,;:]+$/,'');
+      if(CON.has(u)&&!(u==='pro'||u==='par')){w.pop();w=w.join(' ').replace(/[\s,;:.\-–—\/]+$/,'').split(' ');continue;}
+      if(/^[\d.,"'”]+$/.test(u)&&w.length>2){const p=w[w.length-2].toLowerCase();if(p==='tamaño'||p==='x'){w.pop();w.pop();continue;}}
+      break;
+    }
+    return w.join(' ').replace(/[\s,;:.\-–—\/]+$/,'').trim();
+  };
+  t=limpiar(t);
+  if(t.length<=max) return t;
+  const ventana=t.slice(0,max+1);
+  let corte=-1;
+  const re=/(,\s|;\s|\s\/\s|\s[-–—]\s|\.\s)/g; let m;
+  while((m=re.exec(ventana))){ if(m.index>=25 && m.index<=max) corte=m.index; }
+  if(corte<0){ corte=ventana.lastIndexOf(' '); if(corte<20) corte=max; }
+  return limpiar(t.slice(0,corte));
+}
 
 // ══════════════════ SUPLIDORES ══════════════════
 let _editingSuplidorId=null;
