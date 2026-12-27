@@ -5113,7 +5113,7 @@ function openAplicarReciboModal(facturaId){
     <p style="font-size:13px;color:#8899bb;margin:6px 0 0;">No se crea ningún ingreso nuevo ni se mueve dinero: el recibo ya contó cuando lo recibiste.</p>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">
       <button class="btn btn-ghost" id="apl-cancel">Cancelar</button>
-      <button class="btn btn-primary" id="apl-ok" disabled>Aplicar recibo</button>
+      <button class="btn btn-primary" id="apl-ok" disabled style="">Aplicar recibo</button>
     </div></div>`;
   document.body.appendChild(ov);
   const lista=ov.querySelector('#apl-lista'), chk=ov.querySelector('#apl-todos'), ok=ov.querySelector('#apl-ok'), res=ov.querySelector('#apl-resumen');
@@ -5123,20 +5123,27 @@ function openAplicarReciboModal(facturaId){
     sel=null; ok.disabled=true; res.textContent='';
     lista.innerHTML=items.length?items.map(r=>{
       const grande=r.monto>pend+0.009;
-      return `<label style="display:flex;gap:10px;align-items:flex-start;padding:8px;border-radius:6px;cursor:${grande?'not-allowed':'pointer'};opacity:${grande?.55:1};">
-        <input type="radio" name="apl-rec" value="${r.id}" ${grande?'disabled':''} style="width:auto;margin-top:4px;">
+      return `<label class="apl-fila" data-id="${r.id}" style="display:flex;gap:12px;align-items:flex-start;padding:10px;margin:2px 0;border:2px solid transparent;border-radius:8px;cursor:${grande?'not-allowed':'pointer'};opacity:${grande?.55:1};">
+        <input type="radio" name="apl-rec" value="${r.id}" ${grande?'disabled':''} style="width:20px;height:20px;min-width:20px;margin-top:2px;cursor:pointer;accent-color:#4ade80;">
         <span style="font-size:15px;color:#e8eeff;"><strong>${esc(r.numero)}</strong> · ${fmtDate(r.fecha)} · <strong>${fmt(r.monto)}</strong><br>
         <span style="color:#8899bb;font-size:14px;">${esc(r.clienteNombre)||'Sin cliente'}${r.concepto?' – '+esc(r.concepto):''}${grande?' · <span style="color:#ef4444;">mayor que el pendiente de la factura</span>':''}</span></span></label>`;
     }).join(''):`<div style="padding:14px;color:#8899bb;font-size:15px;">No hay recibos sin aplicar${chk.checked?'':' de este cliente'}.</div>`;
-    lista.querySelectorAll('input[name="apl-rec"]').forEach(i=>i.onchange=()=>{
+    const elegir=i=>{
       sel=libres.find(r=>String(r.id)===i.value); ok.disabled=!sel;
+      lista.querySelectorAll('.apl-fila').forEach(f=>{ const on=sel&&f.dataset.id===String(sel.id); f.style.borderColor=on?'#4ade80':'transparent'; f.style.background=on?'rgba(74,222,128,.08)':''; });
       res.innerHTML=sel?`Pendiente después de aplicar: <strong style="color:#4ade80;">${fmt(Math.max(0,r2(pend-sel.monto)))}</strong>`:'';
-    });
+    };
+    const radios=[...lista.querySelectorAll('input[name="apl-rec"]')];
+    radios.forEach(i=>{ i.onchange=()=>elegir(i); i.onclick=()=>elegir(i); });
+    const elegibles=radios.filter(i=>!i.disabled);
+    if(elegibles.length===1){ elegibles[0].checked=true; elegir(elegibles[0]); } // si solo hay uno, ya viene escogido
+    else res.innerHTML='<span style="color:#fdc901;">Toca el recibo que quieres aplicar.</span>';
   };
   chk.onchange=pintar; pintar();
   const cerrar=()=>{ov.remove();document.removeEventListener('keydown',esc_,true);};
   const esc_=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cerrar();}};
   document.addEventListener('keydown',esc_,true);
+  const stl=document.createElement('style'); stl.textContent='#apl-ok:disabled{opacity:.35;cursor:not-allowed;box-shadow:none;filter:grayscale(.6);}'; ov.appendChild(stl);
   ov.querySelector('#apl-cancel').onclick=cerrar;
   ok.onclick=()=>{ if(!sel) return; const r=sel; cerrar(); aplicarReciboAFactura(facturaId,r.id); };
 }
