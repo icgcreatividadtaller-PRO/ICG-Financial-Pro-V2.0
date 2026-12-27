@@ -8763,16 +8763,70 @@ function parseFacturaCompra(texto){
   m=t.match(/(?:N[uú]m(?:ero)?\.?\s*(?:de\s*)?Factura|Factura\s*(?:No\.?|N[uú]m\.?)?)\s*:?\s*#?\s*(\d{3,})/i); if(m) out.numFactura=m[1];
   m=t.match(/RNC\.?\s*:?\s*(\d[\d\-]{7,})/i); if(m) out.proveedorRNC=m[1];
   m=t.match(/Fecha\s*(?:de\s*)?Emisi[oó]n\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaEmision=fechaAISO(m[1]);
-  m=t.match(/Fecha\s*(?:de\s*)?Vencim(?:iento)?\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaVencimiento=fechaAISO(m[1]);
+  // Factura electrónica (e-CF): su "Fecha Vencimiento" es la vigencia del e-NCF (años adelante), NO la fecha de pago.
+  const esECF=/e-?\s?NCF/i.test(t)||/Factura\s+de\s+Cr[eé]dito\s+Fiscal\s+Electr/i.test(t)||/Comprobante\s+Fiscal\s+Electr/i.test(t);
+  out.esECF=esECF;
+  m=t.match(/Fecha\s*L[ií]mite\s*(?:de\s*)?Pago\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i);
+  if(!m && !esECF) m=t.match(/Fecha\s*(?:de\s*)?Vencim(?:iento)?\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i);
+  if(m) out.fechaVencimiento=fechaAISO(m[1]);
   m=t.match(/Condic(?:i[oó]n)?\.?\s*(?:de\s*)?Pago\s*:?\s*([A-Za-zÀ-ÿ0-9 ]{4,24})/i); if(m) out.condicionPago=m[1].trim();
-  m=t.match(/Sub[\s-]?Total\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i); if(m) out.subtotal=parseFloat(m[1].replace(/,/g,''));
-  m=t.match(/ITBIS\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i); if(m) out.itbis=parseFloat(m[1].replace(/,/g,''));
+  const _n=x=>parseFloat(String(x).replace(/,/g,''));
+  const _RD='(?:RD\\$?|R0\\$?)?';
+  const _rx=(label)=>new RegExp(label+'\\s*:?\\s*'+_RD+'\\s*([\\d,]+\\.\\d{2})','i');
+  // e-CF: "Subtotal Gravado" (+ "Subtotal Exento" si lo hay) y "Total ITBIS"
+  const mGrav=t.match(_rx('Sub[\\s-]?Total\\s*Gravado(?:\\s*I1)?')), mExe=t.match(_rx('Sub[\\s-]?Total\\s*Exento'));
+  if(mGrav||mExe) out.subtotal=(mGrav?_n(mGrav[1]):0)+(mExe?_n(mExe[1]):0);
+  if(out.subtotal==null){ m=t.match(/Sub[\s-]?Total\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i); if(m) out.subtotal=_n(m[1]); }
+  m=t.match(_rx('Total\\s*ITBIS')); if(!m) m=t.match(/ITBIS\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
+  if(m) out.itbis=_n(m[1]);
   m=t.match(/\bNETO\b\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
   if(!m) m=t.match(/(?<!sub[\s-]?)\bTotal\b\s*(?:a\s*Pagar)?\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
   if(!m) m=t.match(/Monto\s*Total\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
   if(m) out.total=parseFloat(m[1].replace(/,/g,''));
+  // Si el OCR no logró leer el Monto Total (casilla gris en el e-CF), se calcula: subtotal + ITBIS
+  if(out.subtotal!=null && out.itbis!=null){
+    const suma=Math.round((out.subtotal+out.itbis)*100)/100;
+    if(out.total==null || Math.abs(out.total-suma)>0.02) out.total=suma;
+  } else if(out.total!=null && out.itbis!=null && out.subtotal==null){
+    out.subtotal=Math.round((out.total-out.itbis)*100)/100;
+  } else if(out.total!=null && out.subtotal!=null && out.itbis==null){
+    out.itbis=Math.round((out.total-out.subtotal)*100)/100;
+  }
+  // Nombre del proveedor: en el e-CF es la línea que está justo encima del "RNC:" (sin el título del comprobante ni el e-NCF)
+  const lineas=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const limpiaNom=l=>l.replace(/\s*(?:e-?\s?NCF\b.*|Factura\s+de\s+Cr.*|Factura\s+de\s+Consumo.*|Comprobante\b.*|Nota\s+de\s+(?:Cr|D).*)$/i,'').replace(/[|_]+/g,' ').replace(/\s+/g,' ').trim();
+  let nom=null;
+  const iR=lineas.findIndex(l=>/\bRNC\b/i.test(l)&&!/Cliente/i.test(l));
+  const iTope=(()=>{ const x=lineas.findIndex(l=>/e-?\s?NCF\b|Descripci[oó]n.*(Cant|Unidad|Precio)|Raz[oó]n\s+Social\s+Cliente/i.test(l)); return x<0?Math.min(lineas.length,6):x+1; })();
+  for(let k=(iR<0?iTope:iR)-1;k>=0;k--){
+    const l=limpiaNom(lineas[k]);
+    if(l.length>=4&&/[A-Za-zÁÉÍÓÚÑ]{3}/.test(l)&&!/^(RNC|Direcci|Tel|Fecha)/i.test(l)){ nom=l; break; }
+  }
+  if(nom) out.proveedorNombre=nom;
+  // Descripción: lo que está bajo el encabezado de la tabla (puede ocupar varias líneas) hasta la unidad (UND…) o el precio
+  const iHdr=lineas.findIndex(l=>/Descripci[oó]n/i.test(l)&&/(Cant|Unidad|Precio|Valor)/i.test(l));
+  if(iHdr>=0){
+    const UNI=/\b(?:UND|UNID|UNIDAD|UDS?|PZA?S?|SERV|M2|ML|CJ|PAQ)\b/i, MON=/[\d,]+\.\d{2}/;
+    const partes=[]; let seguir=false;
+    for(let k=iHdr+1;k<Math.min(lineas.length,iHdr+9);k++){
+      let l=lineas[k];
+      if(k===iHdr+1) l=l.replace(/^\d+(?:[.,]\d+)?\s+/,'');
+      const cut=l.search(new RegExp('(?:^|\\s)(?:'+UNI.source.replace(/\\b/g,'')+')(?:\\s|$)|\\s[\\d,]+\\.\\d{2}','i'));
+      if(cut>=0){ const pre=l.slice(0,cut).trim(); if(pre){ partes.push(pre); seguir=true; } else { seguir=false; } break; }
+      if(/(SUBTOTAL|TOTAL|OTROS|ISC|CDT|PROPINA|C[OÓ]DIGO)/i.test(l)) break;
+      partes.push(l);
+    }
+    if(seguir){ // formato donde la unidad y el precio van en la 1ª línea y el resto de la descripción continúa debajo
+      for(let k=iHdr+2;k<Math.min(lineas.length,iHdr+9);k++){
+        const l=lineas[k];
+        if(/^[A-ZÁÉÍÓÚÑ&][A-ZÁÉÍÓÚÑ&.\- ]{1,40}$/.test(l)&&!/(SUBTOTAL|TOTAL|OTROS|ISC|CDT|PROPINA|C[OÓ]DIGO|FECHA)/i.test(l)) partes.push(l); else break;
+      }
+    }
+    const d=partes.join(' ').replace(/\s+/g,' ').trim();
+    if(d.length>=3) out.descripcion=d;
+  }
   out.esContado = /CONTADO/i.test(t);
-  out.esCredito = /CR[EÉ]DITO/i.test(t);
+  out.esCredito = /CR[EÉ]DITO(?!\s+FISCAL)/i.test(t); // "Crédito Fiscal" es el tipo de comprobante, no la condición de pago
   return out;
 }
 
@@ -8788,25 +8842,28 @@ function renderRevisionFacturaCompra(){
   const p=_fc.parsed||{};
   const wrap=document.getElementById('fc-step-review');
   wrap.style.display='';
-  const supMatch = buscarEntidadEnTextoCompleto(_fc.rawText, S.suplidores, 'nombre');
+  const _dig=x=>String(x||'').replace(/\D/g,'');
+  let supMatch = (p.proveedorRNC&&_dig(p.proveedorRNC).length>=9) ? S.suplidores.find(x=>_dig(x.rnc)===_dig(p.proveedorRNC)) : null;
+  if(!supMatch) supMatch = buscarEntidadEnTextoCompleto(_fc.rawText, S.suplidores, 'nombre');
+  const nuevoProv = !supMatch && p.proveedorNombre ? p.proveedorNombre : '';
   const gap = p.ncf ? null : null; // los NCF de facturas de compra son del proveedor — no aplica el chequeo de secuencia propio
 
   wrap.innerHTML = `
-    <p style="font-size:15px;color:#8899bb;margin-bottom:14px;">${supMatch?`Proveedor detectado: <strong style="color:#818cf8;">${esc(supMatch.nombre)}</strong>`:'No se detectó un proveedor conocido — puedes elegirlo abajo.'}</p>
+    <p style="font-size:15px;color:#8899bb;margin-bottom:14px;">${supMatch?`Proveedor detectado: <strong style="color:#818cf8;">${esc(supMatch.nombre)}</strong>`:(nuevoProv?`Proveedor nuevo detectado: <strong style="color:#818cf8;">${esc(nuevoProv)}</strong>${p.proveedorRNC?' (RNC '+esc(p.proveedorRNC)+')':''} — no está en tu lista; se creará al confirmar.`:'No se detectó un proveedor conocido — puedes elegirlo abajo.')}</p>
     <div class="form-grid">
       <div class="form-group" style="grid-column:span 2;"><label>Proveedor</label>
         <select id="fc-proveedor">
           <option value="">— Seleccionar —</option>
           ${[...S.suplidores].sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(s=>`<option value="${s.id}" ${supMatch&&supMatch.id===s.id?'selected':''}>${esc(s.nombre)}</option>`).join('')}
-          <option value="__nuevo__">+ Crear proveedor nuevo...</option>
+          <option value="__nuevo__" ${nuevoProv?'selected':''}>+ Crear proveedor nuevo...</option>
         </select>
       </div>
-      <div class="form-group" id="fc-proveedor-nuevo-wrap" style="grid-column:span 2;display:none;"><label>Nombre del proveedor nuevo</label><input autocomplete="off" type="text" id="fc-proveedor-nuevo"></div>
+      <div class="form-group" id="fc-proveedor-nuevo-wrap" style="grid-column:span 2;display:${nuevoProv?'':'none'};"><label>Nombre del proveedor nuevo</label><input autocomplete="off" type="text" id="fc-proveedor-nuevo" value="${esc(nuevoProv)}"></div>
       <div class="form-group"><label>NCF</label><input autocomplete="off" type="text" id="fc-ncf" value="${esc(p.ncf||'')}"></div>
       <div class="form-group"><label>N° Factura</label><input autocomplete="off" type="text" id="fc-numfactura" value="${esc(p.numFactura||'')}"></div>
       <div class="form-group"><label>Fecha Emisión</label><input autocomplete="off" type="date" id="fc-fecha-emision" value="${esc(p.fechaEmision||today())}"></div>
       <div class="form-group"><label>Fecha Vencimiento</label><input autocomplete="off" type="date" id="fc-fecha-vencimiento" value="${esc(p.fechaVencimiento||p.fechaEmision||today())}"></div>
-      <div class="form-group" style="grid-column:span 2;"><label>Descripción</label><input autocomplete="off" type="text" id="fc-desc" value=""></div>
+      <div class="form-group" style="grid-column:span 2;"><label>Descripción</label><input autocomplete="off" type="text" id="fc-desc" value="${esc(p.descripcion?_descCorta(p.descripcion,80):'')}"></div>
       <div class="form-group"><label>Categoría</label><select id="fc-categoria" onchange="onFcCategoriaChange()"><option value="">— Elegir —</option>${getSelectableEgrCats().map(c=>`<option value="${c.key}">${esc(c.label)}</option>`).join('')}</select></div>
       <div class="form-group" id="fc-subcat-wrap" style="display:none;"><label id="fc-subcat-label">Proceso</label><select id="fc-subcategoria"></select></div>
       <div class="form-group"><label>Subtotal (RD$)</label><input autocomplete="off" type="text" inputmode="decimal" id="fc-subtotal" value="${fmtInputNum(p.subtotal)}" oninput="formatMontoInput(this);calcFCTotales(false)"></div>
@@ -9487,7 +9544,7 @@ async function renderizarPrimeraPaginaPDF(file){
   const buf=await file.arrayBuffer();
   const pdf=await pdfjsLib.getDocument({data:buf}).promise;
   const page=await pdf.getPage(1);
-  const viewport=page.getViewport({scale:2});
+  const viewport=page.getViewport({scale:3});
   const canvas=document.createElement('canvas');
   canvas.width=viewport.width; canvas.height=viewport.height;
   await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
